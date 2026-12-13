@@ -199,8 +199,11 @@ private:
             const auto source = info.get_rmw_message_info().source_timestamp;
             if (source > 0) {
                 next_real_ns_ = source;
-                aligned_ = true;
+            } else {
+                // Fallback when the middleware does not expose a source timestamp.
+                next_real_ns_ = rclcpp::Clock(RCL_SYSTEM_TIME).now().nanoseconds();
             }
+            aligned_ = true;
         }
 
         if (mode_ == kBasicMode) {
