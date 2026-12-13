@@ -66,6 +66,20 @@ bool solve3(double a[3][4], double& x0, double& x1, double& x2) {
     return true;
 }
 
+// Two-parameter (linear) weighted least squares, used for Basic denoising.
+bool solve2(double a[2][3], double& x0, double& x1) {
+    if (std::abs(a[0][0]) < std::abs(a[1][0])) {
+        for (int c = 0; c < 3; ++c) std::swap(a[0][c], a[1][c]);
+    }
+    if (std::abs(a[0][0]) < 1e-14) return false;
+    const double f = a[1][0] / a[0][0];
+    for (int c = 1; c < 3; ++c) a[1][c] -= f * a[0][c];
+    if (std::abs(a[1][1]) < 1e-14) return false;
+    x1 = a[1][2] / a[1][1];
+    x0 = (a[0][2] - a[0][1] * x1) / a[0][0];
+    return true;
+}
+
 class OnlineEstimator {
 public:
     void reset(std::int64_t mode) {
@@ -132,6 +146,34 @@ private:
         if (history_.empty()) return {};
         const double window = windowSeconds();
         const double window_ns = window * 1e9;
+
+        // Basic mode uses a robust weighted LINEAR fit. The trajectory is a
+        // smooth random field; a linear fit suppresses noise variance far more
+        // effectively than a quadratic fit without overfitting local curvature.
+        if (mode_ == kBasicMode) {
+            double a[2][3] = {};
+            bool any = false;
+            for (const auto& s : history_) {
+                const double dt = static_cast<double>(s.stamp_ns - origin_ns);
+                if (dt > 1e6) continue;
+                if (dt < -window_ns) continue;
+                const double t = dt / 1e9;
+                const double w = std::exp(-std::abs(t) / (0.60 * window));
+                const double terms[2] = {1.0, t};
+                a[0][2] += w * terms[0] * s.value;
+                a[1][2] += w * terms[1] * s.value;
+                a[0][0] += w * terms[0] * terms[0];
+                a[0][1] += w * terms[0] * terms[1];
+                a[1][0] += w * terms[1] * terms[0];
+                a[1][1] += w * terms[1] * terms[1];
+                any = true;
+            }
+            if (!any) return {history_.back().value, 0.0, 0.0};
+            double c0 = 0.0, c1 = 0.0;
+            if (!solve2(a, c0, c1)) return {history_.back().value, 0.0, 0.0};
+            return {c0, c1, 0.0};
+        }
+
         double a[3][4] = {};
         bool any = false;
         for (const auto& s : history_) {
